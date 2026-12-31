@@ -1377,8 +1377,13 @@ public class OverlayService extends Service {
         pendingFoundNo = found;
         updateDebug("ocr " + ocrMs + "ms len=" + question.length()
                 + " found=" + found + " exp=" + expectedNo + " fp=" + Integer.toHexString(fp.hashCode()));
+        String stemHead = stemOf(question).replaceAll("\\s+", "");
+        if (stemHead.length() > 24) {
+            stemHead = stemHead.substring(0, 24);
+        }
         Diag.log("ocr", "ms=" + ocrMs + " len=" + question.length() + " found=" + found
-                + " expected=" + expectedNo + " fp=" + Integer.toHexString(fp.hashCode()));
+                + " expected=" + expectedNo + " fp=" + Integer.toHexString(fp.hashCode())
+                + " stem=" + stemHead);
 
         if (autoOn) {
             // 指纹去重：同一道题不重复检索；质量门控失败时允许重读一次

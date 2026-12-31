@@ -38,9 +38,10 @@ public class QuestionBank extends SQLiteOpenHelper {
             this.id = id;
             this.q = q;
             this.a = a;
-            this.nq = nq;
-            String t = Matcher.normalizeType(type);
-            this.type = t.isEmpty() ? Matcher.typeOf(q, a) : t;
+            // 题库常常把选项内联在题干里；比对前先剥掉，避免 nq 带选项导致命中率腰斩
+            String stemSrc = Matcher.removeInlineOptions(q);
+            this.nq = stemSrc.equals(q) ? nq : Matcher.norm(stemSrc);
+            this.type = Matcher.effectiveType(q, a, type);
             this.normQ = normQ == null ? "" : normQ;
         }
     }
@@ -122,13 +123,10 @@ public class QuestionBank extends SQLiteOpenHelper {
                 ContentValues cv = new ContentValues();
                 cv.put("q", r.q);
                 cv.put("a", r.a);
-                cv.put("nq", Matcher.norm(r.q));
-                cv.put("normq", Matcher.norm(r.q)); // AI 标准化后会再覆写
-                String t = Matcher.normalizeType(r.type);
-                if (t.isEmpty()) {
-                    t = Matcher.typeOf(r.q, r.a);
-                }
-                cv.put("type", t);
+                String stemSrc = Matcher.removeInlineOptions(r.q);
+                cv.put("nq", Matcher.norm(stemSrc));
+                cv.put("normq", Matcher.norm(stemSrc)); // AI 标准化后会再覆写
+                cv.put("type", Matcher.effectiveType(r.q, r.a, r.type));
                 db.insert("q", null, cv);
                 n++;
             }

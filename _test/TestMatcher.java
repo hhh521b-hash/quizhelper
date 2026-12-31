@@ -169,6 +169,38 @@ public class TestMatcher {
                 Matcher.TYPE_MULTI, true);
         eq("锁定多选命中多选条目", "AD", rmLockMulti.answer);
 
+        // ===== 多选「比对不出」专项：题库题型列误写「选择题」，答案是 ABCD =====
+        String multiQ = "监管部门监督检查方式可以采用（    ）。 A、暗访调查 B、随机抽查 C、异地交叉检查 D、专项检查";
+        QuestionBank.Item badLabel = new QuestionBank.Item(multiQ, "ABCD",
+                Matcher.norm(multiQ), "选择题");
+        eq("答案多字母时题型以答案为准（标签写选择题也要判为多选）",
+                Matcher.TYPE_MULTI, badLabel.type);
+
+        List<QuestionBank.Item> misBank = Arrays.asList(
+                badLabel,
+                new QuestionBank.Item("监管部门监督检查的方式包括（ ）", "ABC",
+                        Matcher.norm("监管部门监督检查的方式包括（ ）"), "多选题"),
+                new QuestionBank.Item("生产经营单位应当建立什么制度", "A",
+                        Matcher.norm("生产经营单位应当建立什么制度"), "单选题")
+        );
+        String ocrMulti = "92.【多选题】监管部门监督检查方式可以采用（ ）。\nA、暗访调查\nB、随机抽查\nC、异地交叉检查\nD、专项检查";
+        Matcher.MatchResult rmBad = Matcher.findBest(misBank, ocrMulti, ocrMulti,
+                Matcher.typeOf(ocrMulti), false);
+        eq("误标条目的多选题仍能命中", "ABCD", rmBad.answer);
+        eq("误标条目的多选题得分过阈值", true, rmBad.best >= 0.55);
+
+        // 未锁定题型：单选查询不应把多选条目打成 0.2 折
+        Matcher.MatchResult rmChoiceAuto = Matcher.findBest(misBank, ocrMulti, ocrMulti,
+                Matcher.TYPE_CHOICE, false);
+        eq("未锁定单选查询不被异题型惩罚掉", "ABCD", rmChoiceAuto.answer);
+        eq("未锁定单选查询分数仍过阈值", true, rmChoiceAuto.best >= 0.55);
+
+        // 锁定时仍要严格分开（保持题型消歧能力）
+        Matcher.MatchResult rmLockedChoice = Matcher.findBest(misBank,
+                "下列说法正确的是（ ）\nA.甲\nB.乙", "下列说法正确的是（ ）\nA.甲\nB.乙",
+                Matcher.TYPE_CHOICE, true);
+        eq("锁定单选仍排除多选条目", false, "ABCD".equals(rmLockedChoice.answer));
+
         System.out.println("\nPASS=" + pass + " FAIL=" + fail);
         if (fail > 0) System.exit(1);
     }

@@ -322,8 +322,7 @@ public class Matcher {
             String itnq = cut(it.nq, 240);
             // AI 标准化后的标准题干（去题号、去题型标签），与它比对更精准
             String itnormq = cut(it.normQ, 240);
-            boolean typeConflict = !queryType.isEmpty() && !it.type.isEmpty()
-                    && !typesCompatible(queryType, it.type);
+            boolean typeConflict = isTypeConflict(queryType, it.type, hard);
             double qk = quick(nq, itnq);
             if (itnormq.length() >= 4) {
                 double qk2 = quick(nq, itnormq);
@@ -394,8 +393,7 @@ public class Matcher {
             }
             String itnq = cut(it.nq, 240);
             String itnormq = cut(it.normQ, 240);
-            boolean typeConflict = !queryType.isEmpty() && !it.type.isEmpty()
-                    && !typesCompatible(queryType, it.type);
+            boolean typeConflict = isTypeConflict(queryType, it.type, hard);
             double qk = quick(nq, itnq);
             if (itnormq.length() >= 4) {
                 double qk2 = quick(nq, itnormq);
@@ -512,6 +510,22 @@ public class Matcher {
         return sb.toString();
     }
 
+    /**
+     * 题型冲突判定：
+     * - 用户锁定题型（hard）：单选与多选严格分开，冲突即降权/排除
+     * - 未锁定：题型是 OCR 文本推断出来的，多选/单选容易互判，同属选择题不算冲突；
+     *   只有判断题与选择题之间才算真冲突
+     */
+    private static boolean isTypeConflict(String queryType, String itemType, boolean hard) {
+        if (queryType.isEmpty() || itemType.isEmpty() || typesCompatible(queryType, itemType)) {
+            return false;
+        }
+        if (hard) {
+            return true;
+        }
+        return TYPE_JUDGE.equals(queryType) || TYPE_JUDGE.equals(itemType);
+    }
+
     /** 判断两个题型是否兼容：单选与多选不互斥（同属选择题），但锁定题型时需严格分开；只有与判断题冲突才算真冲突 */
     private static boolean typesCompatible(String a, String b) {
         if (a.equals(b)) {
@@ -526,6 +540,46 @@ public class Matcher {
         boolean aChoice = TYPE_CHOICE.equals(a) || TYPE_MULTI.equals(a);
         boolean bChoice = TYPE_CHOICE.equals(b) || TYPE_MULTI.equals(b);
         return aChoice && bChoice;
+    }
+
+    /**
+     * 去掉题干里「内联」的选项（题库常见写法：「题干（ ）。 A、甲 B、乙 C、丙 D、丁」）。
+     * 至少发现 2 个选项标记才截断，避免误伤正文里的 A、B 字样；
+     * 不剥掉的话题库 nq 会带上选项，和 OCR 截出的纯题干长度差太大，containsMatch 直接判否、Dice 掉到 0.6 左右。
+     */
+    public static String removeInlineOptions(String q) {
+        if (q == null || q.length() == 0) {
+            return "";
+        }
+        java.util.regex.Pattern p = java.util.regex.Pattern.compile(
+                "(?:^|[\\s，,。；;、）)])[A-Ha-h]\\s*[、.．)）:：]\\s*");
+        java.util.regex.Matcher m = p.matcher(q);
+        int count = 0;
+        int first = -1;
+        while (m.find()) {
+            if (first < 0) {
+                first = m.start();
+            }
+            count++;
+        }
+        if (count < 2 || first <= 0) {
+            return q;
+        }
+        String stem = q.substring(0, first).trim();
+        return stem.length() >= 4 ? stem : q;
+    }
+
+    /**
+     * 题库条目最终题型：答案是多字母（多选）时，表格里写「选择题/单选题」的标签不可信，以答案为准。
+     * 否则查询被识别为多选时该条目会被当成异题型惩罚到 0.2 倍，永远命中不了。
+     */
+    public static String effectiveType(String q, String a, String declared) {
+        String t = normalizeType(declared);
+        String inferred = typeOf(q, a);
+        if (TYPE_CHOICE.equals(t) && TYPE_MULTI.equals(inferred)) {
+            return TYPE_MULTI;
+        }
+        return t.isEmpty() ? inferred : t;
     }
 
     /** 截掉选项行，只留题干；OCR 把选项一起读出时避免污染题干比对 */
