@@ -43,7 +43,9 @@ final class MatcherTests: XCTestCase {
 
     func testTypeOfByLabelAndOptions() {
         XCTAssertEqual(Matcher.typeOf("（多选题）下列说法正确的是"), Matcher.TYPE_MULTI)
-        XCTAssertEqual(Matcher.typeOf("1+1=2。A、对 B、错"), Matcher.TYPE_CHOICE)
+        // 1.60 基线：typeOf 只按「行首选项」判选择题，单行内联选项不推断（与安卓 v1.60 一致）
+        XCTAssertEqual(Matcher.typeOf("1+1=2。A、对 B、错"), "")
+        XCTAssertEqual(Matcher.typeOf("1+1=2。\nA、对\nB、错"), Matcher.TYPE_CHOICE)
         XCTAssertEqual(Matcher.typeOf("下列说法正确的是（ ）\nA、甲\nB、乙"), Matcher.TYPE_CHOICE)
         XCTAssertEqual(Matcher.typeOf("判断正误：地球是圆的"), Matcher.TYPE_JUDGE)
     }
