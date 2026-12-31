@@ -14,34 +14,29 @@ final class MatcherTests: XCTestCase {
         XCTAssertEqual(Matcher.norm("A、 foo-bar 123"), "afoobar123")
     }
 
-    // MARK: - 内联选项
+    // MARK: - 内联选项（1.60 基线：正则版 removeInlineOptions）
 
-    func testInlineOptionStartFindsOptionInSameLine() {
+    func testRemoveInlineOptionsStripsSameLineOptions() {
         let line = "题干（ ）。 A、甲 B、乙 C、丙 D、丁"
-        let idx = Matcher.inlineOptionStart(line)
-        XCTAssertGreaterThanOrEqual(idx, 0)
-        XCTAssertEqual(Matcher.stripInlineOptions(line), "题干（ ）。")
+        XCTAssertEqual(Matcher.removeInlineOptions(line), "题干（ ）。")
     }
 
-    func testInlineOptionDoesNotHurtVitaminText() {
-        XCTAssertEqual(Matcher.inlineOptionStart("维生素A、D的作用是什么"), -1)
-        XCTAssertEqual(Matcher.stripInlineOptions("维生素A、D的作用是什么"), "维生素A、D的作用是什么")
+    func testRemoveInlineOptionsDoesNotHurtVitaminText() {
+        let q = "维生素A、D的作用是什么"
+        XCTAssertEqual(Matcher.removeInlineOptions(q), q)
     }
 
-    func testInlineOptionWithBracketStyle() {
-        let line = "以下说法正确的是（ ）。（A）甲（B）乙（C）丙"
-        XCTAssertGreaterThanOrEqual(Matcher.inlineOptionStart(line), 0)
-        XCTAssertEqual(Matcher.stripInlineOptions(line), "以下说法正确的是（ ）。")
+    func testRemoveInlineOptionsSingleOptionKept() {
+        let q = "下列哪一项不属于（ ）。 A、甲"
+        XCTAssertEqual(Matcher.removeInlineOptions(q), q)
     }
 
-    func testStemStopsAtInlineOptions() {
+    /// 1.60 的 stem 只按行截断，不剥离行内选项（1.61 才加，已回退）
+    func testStemOnlyStopsAtOptionLine() {
         let text = "下列关于行政处罚的说法，正确的是（ ）。 A、甲 B、乙 C、丙 D、丁"
-        XCTAssertEqual(Matcher.stem(text), "下列关于行政处罚的说法，正确的是（ ）。")
-    }
-
-    func testStemStopsAtOptionLine() {
-        let text = "下列关于行政处罚的说法，正确的是（ ）\nA、甲\nB、乙\nC、丙\nD、丁"
-        XCTAssertEqual(Matcher.stem(text), "下列关于行政处罚的说法，正确的是（ ）")
+        XCTAssertEqual(Matcher.stem(text), text)
+        let multiLine = "下列关于行政处罚的说法，正确的是（ ）\nA、甲\nB、乙\nC、丙\nD、丁"
+        XCTAssertEqual(Matcher.stem(multiLine), "下列关于行政处罚的说法，正确的是（ ）")
     }
 
     // MARK: - 题型
@@ -96,8 +91,8 @@ final class MatcherTests: XCTestCase {
         ]
     }
 
-    func testInlineOptionOcrQueryHitsMultiItem() {
-        let query = "多选题\n下列关于行政复议的说法，正确的是（ ）。 A、复议机关应当自受理申请之日起六十日内作出复议决定 B、复议期间停止执行 C、复议可以调解 D、复议决定书一经送达即发生法律效力"
+    func testOcrSeparateLineOptionsHitsMultiItem() {
+        let query = "多选题\n下列关于行政复议的说法，正确的是（ ）。\nA、复议机关应当自受理申请之日起六十日内作出复议决定\nB、复议期间停止执行\nC、复议可以调解\nD、复议决定书一经送达即发生法律效力"
         let bank = multiBank()
         let qType = Matcher.typeOf(query)
         XCTAssertEqual(qType, Matcher.TYPE_MULTI)

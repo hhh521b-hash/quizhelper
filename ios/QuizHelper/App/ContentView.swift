@@ -39,7 +39,7 @@ struct ContentView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .navigationBarTrailing) {
-                        Text("v1.0.0")
+                        Text("v1.0.1")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

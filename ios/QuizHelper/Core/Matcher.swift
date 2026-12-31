@@ -116,7 +116,7 @@ public enum Matcher {
                 opt += 1
             }
         }
-        if opt >= 2 || inlineOptionStart(t) >= 0 { return TYPE_CHOICE }
+        if opt >= 2 { return TYPE_CHOICE }
 
         let judgeCues = ["判断正误", "是否正确", "判断下列", "对的打", "正确的打", "错误的打", "填「对」", "填“对”"]
         for c in judgeCues where t.contains(c) { return TYPE_JUDGE }
@@ -232,87 +232,25 @@ public enum Matcher {
         return a.contains(b) || b.contains(a)
     }
 
-    // MARK: - 内联选项剥离
+    // MARK: - 内联选项剥离（1.60 基线）
 
-    private static let INLINE_OPT_PATTERN =
-        "[A-Ha-h]\\s*[、.．)）:：]|[（(]\\s*[A-Ha-h]\\s*[)）]"
-
-    private static func inlineBoundary(_ code: unichar) -> Bool {
-        if let sc = UnicodeScalar(UInt32(code)),
-           CharacterSet.whitespacesAndNewlines.contains(sc) {
-            return true
-        }
-        switch code {
-        case 0xFF0C, 0x2C, 0x3002, 0xFF1B, 0x3B, 0x3001, 0xFF09, 0x29, 0x3011, 0x5D, 0xFF1A, 0x3A:
-            return true
-        default:
-            return false
-        }
-    }
-
-    private static func optLetterAt(_ ns: NSString, _ m: NSTextCheckingResult) -> Int {
-        let start = m.range.location
-        let c = ns.character(at: start)
-        if c == 0xFF08 || c == 0x28 {
-            let end = min(start + m.range.length, ns.length)
-            var i = start
-            while i < end {
-                let x = ns.character(at: i)
-                if x >= 65 && x <= 72 { return Int(x - 65) }
-                if x >= 97 && x <= 104 { return Int(x - 97) }
-                i += 1
-            }
-            return -1
-        }
-        if c >= 65 && c <= 72 { return Int(c - 65) }
-        if c >= 97 && c <= 104 { return Int(c - 97) }
-        return -1
-    }
-
-    /// 同一行内联选项的起点（首个选项字母的下标），没有返回 -1。
-    /// 规则：至少 2 个标记；首个必须紧跟空白/标点；后续字母须严格递增。
-    public static func inlineOptionStart(_ s: String?) -> Int {
-        guard let s = s else { return -1 }
-        let ns = s as NSString
-        if ns.length < 6 { return -1 }
-        guard let re = try? NSRegularExpression(pattern: INLINE_OPT_PATTERN) else { return -1 }
-        let ms = re.matches(in: s, range: NSRange(location: 0, length: ns.length))
-        var first = -1
-        var count = 0
-        var lastLetter = -1
-        for m in ms {
-            let li = optLetterAt(ns, m)
-            if li < 0 || li > 7 { continue }
-            let loc = m.range.location
-            let boundary = loc > 0 && inlineBoundary(ns.character(at: loc - 1))
-            if first < 0 {
-                if !boundary || loc < 2 { continue }
-            } else {
-                if li <= lastLetter { continue }
-                if !boundary && li != lastLetter + 1 { continue }
-            }
-            if first < 0 { first = loc }
-            lastLetter = li
-            count += 1
-        }
-        return count >= 2 ? first : -1
-    }
-
-    public static func stripInlineOptions(_ line: String?) -> String {
-        guard let line = line else { return "" }
-        let idx = inlineOptionStart(line)
-        if idx < 0 { return line }
-        let ns = line as NSString
-        let stem = ns.substring(to: idx).trimmingCharacters(in: .whitespacesAndNewlines)
-        return stem.count >= 4 ? stem : line
-    }
-
+    /// 去掉题干里「内联」的选项（题库常见写法：「题干（ ）。 A、甲 B、乙 C、丙 D、丁」）。
+    /// 至少发现 2 个选项标记才截断，避免误伤正文里的 A、B 字样；
+    /// 与安卓 v1.60 Matcher.removeInlineOptions 逐行对应。
     public static func removeInlineOptions(_ q: String?) -> String {
         guard let q = q, !q.isEmpty else { return "" }
-        return stripInlineOptions(q)
+        let pattern = "(?:^|[\\s，,。；;、）)])[A-Ha-h]\\s*[、.．)）:：]\\s*"
+        guard let re = try? NSRegularExpression(pattern: pattern) else { return q }
+        let ns = q as NSString
+        let ms = re.matches(in: q, range: NSRange(location: 0, length: ns.length))
+        if ms.count < 2 { return q }
+        let first = ms[0].range.location
+        if first <= 0 { return q }
+        let stem = ns.substring(to: first).trimmingCharacters(in: .whitespacesAndNewlines)
+        return stem.count >= 4 ? stem : q
     }
 
-    /// 截掉选项行，只留题干；OCR 把选项抄进同一行时剥掉并停止
+    /// 截掉选项行，只留题干（1.60 固定逻辑：遇选项行即停，不做行内剥离）
     public static func stem(_ s: String?) -> String {
         guard let s = s else { return "" }
         var out = ""
@@ -321,11 +259,6 @@ public enum Matcher {
             if t.isEmpty { continue }
             if fullMatch(t, "^[A-Ha-h]\\s*[.、．)）:：].*")
                 || fullMatch(t, "^[（(]\\s*[A-Ha-h]\\s*[)）].*") {
-                break
-            }
-            let stripped = stripInlineOptions(t)
-            if stripped != t {
-                out += stripped + "\n"
                 break
             }
             out += t + "\n"
@@ -398,8 +331,9 @@ public enum Matcher {
             s = 0.75 * s + 0.25 * cover
             if typeConflict { s *= 0.20 }
         }
+        // 多选对多选加分：避免被单选条目抢走（1.60 基线公式）
         if queryType == TYPE_MULTI && it.type == TYPE_MULTI {
-            s = s + (1.0 - s) * 0.08
+            s = min(1.0, s * 1.15 + 0.05)
         }
         let itOpts = optLetters(it.a)
         if !qOpts.isEmpty && !itOpts.isEmpty {
