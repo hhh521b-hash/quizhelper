@@ -313,6 +313,7 @@ public class Matcher {
         }
         boolean hard = locked && !queryType.isEmpty();
         int skipped = 0;
+        String qOpts = optLetters(rawFull);   // 循环外算一次，避免每条目重复解析
         for (int i = 0; i < all.size(); i++) {
             QuestionBank.Item it = all.get(i);
             if (it.nq == null || it.nq.length() < 2) {
@@ -342,46 +343,7 @@ public class Matcher {
             if (qk < qkThreshold) {
                 continue;
             }
-            double s;
-            boolean normHit = false;
-            if (!typeConflict && (containsMatch(nq, itnq)
-                    || (itnormq.length() >= 8 && containsMatch(nq, itnormq)))) {
-                s = 1.0;
-                normHit = true;
-            } else {
-                s = score(nq, itnq);
-                if (itnormq.length() >= 8) {
-                    double s2 = score(nq, itnormq);
-                    if (s2 > s) {
-                        s = s2;
-                    }
-                }
-                // 长度覆盖惩罚：开头相同但长度悬殊的两题不能算高分
-                double cover = 2.0 * Math.min(nq.length(), itnq.length())
-                        / (nq.length() + itnq.length());
-                s = 0.75 * s + 0.25 * cover;
-                if (typeConflict) {
-                    s *= 0.20;
-                }
-            }
-            // 多选对多选加分：避免被单选条目抢走
-            if (TYPE_MULTI.equals(queryType) && TYPE_MULTI.equals(it.type)) {
-                s = Math.min(1.0, s * 1.15 + 0.05);
-            }
-            // 选项字母覆盖加分：题库答案字母与查询题目出现的选项字母重叠越多，分越高
-            String qOpts = optLetters(rawFull);
-            String itOpts = optLetters(it.a);
-            if (qOpts.length() > 0 && itOpts.length() > 0) {
-                int hit = 0;
-                for (int k = 0; k < itOpts.length(); k++) {
-                    if (qOpts.indexOf(itOpts.charAt(k)) >= 0) hit++;
-                }
-                double optCover = (double) hit / itOpts.length();
-                s = Math.min(1.0, s + 0.10 * optCover);
-            }
-            if (normHit && s < 1.0) {
-                s = 1.0;
-            }
+            double s = scoreItem(nq, it, queryType, typeConflict, qOpts);
             if (s > r.best) {
                 r.second = r.best;
                 r.best = s;
@@ -423,6 +385,7 @@ public class Matcher {
         double[] topScore = {0, 0, 0};
         String[] topAnswer = {null, null, null};
         String[] topQuestion = {null, null, null};
+        String qOpts = optLetters(rawFull);   // 循环外算一次，避免每条目重复解析
 
         for (int i = 0; i < all.size(); i++) {
             QuestionBank.Item it = all.get(i);
@@ -446,41 +409,7 @@ public class Matcher {
             if (hard && typeConflict) {
                 continue;
             }
-            double s;
-            if (!typeConflict && (containsMatch(nq, itnq)
-                    || (itnormq.length() >= 8 && containsMatch(nq, itnormq)))) {
-                s = 1.0;
-            } else {
-                s = score(nq, itnq);
-                if (itnormq.length() >= 8) {
-                    double s2 = score(nq, itnormq);
-                    if (s2 > s) {
-                        s = s2;
-                    }
-                }
-                double cover = 2.0 * Math.min(nq.length(), itnq.length())
-                        / (nq.length() + itnq.length());
-                s = 0.75 * s + 0.25 * cover;
-                if (typeConflict) {
-                    s *= 0.20;
-                }
-            }
-            if (s > 1.0) {
-                s = 1.0;
-            }
-            if (TYPE_MULTI.equals(queryType) && TYPE_MULTI.equals(it.type)) {
-                s = Math.min(1.0, s * 1.15 + 0.05);
-            }
-            String qOpts = optLetters(rawFull);
-            String itOpts = optLetters(it.a);
-            if (qOpts.length() > 0 && itOpts.length() > 0) {
-                int hit = 0;
-                for (int k = 0; k < itOpts.length(); k++) {
-                    if (qOpts.indexOf(itOpts.charAt(k)) >= 0) hit++;
-                }
-                double optCover = (double) hit / itOpts.length();
-                s = Math.min(1.0, s + 0.10 * optCover);
-            }
+            double s = scoreItem(nq, it, queryType, typeConflict, qOpts);
             // 插入到 top3
             for (int rank = 0; rank < 3; rank++) {
                 if (s > topScore[rank]) {
@@ -506,6 +435,58 @@ public class Matcher {
             }
         }
         return results;
+    }
+
+    /**
+     * 单条目打分：findBest 与 findTop3 共用同一套规则，避免两处漂移
+     * （以前 findBest 命中包含匹配会强制 1.0，findTop3 没有，导致候选分与命中分不一致）。
+     */
+    private static double scoreItem(String nq, QuestionBank.Item it, String queryType,
+                                    boolean typeConflict, String qOpts) {
+        String itnq = cut(it.nq, 240);
+        String itnormq = cut(it.normQ, 240);
+        double s;
+        boolean normHit = false;
+        if (!typeConflict && (containsMatch(nq, itnq)
+                || (itnormq.length() >= 8 && containsMatch(nq, itnormq)))) {
+            s = 1.0;
+            normHit = true;
+        } else {
+            s = score(nq, itnq);
+            if (itnormq.length() >= 8) {
+                double s2 = score(nq, itnormq);
+                if (s2 > s) {
+                    s = s2;
+                }
+            }
+            // 长度覆盖惩罚：开头相同但长度悬殊的两题不能算高分
+            double cover = 2.0 * Math.min(nq.length(), itnq.length())
+                    / (nq.length() + itnq.length());
+            s = 0.75 * s + 0.25 * cover;
+            if (typeConflict) {
+                s *= 0.20;
+            }
+        }
+        // 多选对多选加分：避免被单选条目抢走
+        if (TYPE_MULTI.equals(queryType) && TYPE_MULTI.equals(it.type)) {
+            s = Math.min(1.0, s * 1.15 + 0.05);
+        }
+        // 选项字母覆盖加分：题库答案字母与查询题目出现的选项字母重叠越多，分越高
+        String itOpts = optLetters(it.a);
+        if (qOpts != null && qOpts.length() > 0 && itOpts.length() > 0) {
+            int hit = 0;
+            for (int k = 0; k < itOpts.length(); k++) {
+                if (qOpts.indexOf(itOpts.charAt(k)) >= 0) {
+                    hit++;
+                }
+            }
+            double optCover = (double) hit / itOpts.length();
+            s = Math.min(1.0, s + 0.10 * optCover);
+        }
+        if (normHit && s < 1.0) {
+            s = 1.0;
+        }
+        return s > 1.0 ? 1.0 : s;
     }
 
     /** 从文本里提取选项字母 A-H，按出现顺序去重，大写。用于多选选项覆盖加分。 */

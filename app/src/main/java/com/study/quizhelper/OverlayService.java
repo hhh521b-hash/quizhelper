@@ -134,7 +134,7 @@ public class OverlayService extends Service {
     private int triggerCount = 0;
     private long pauseUntil = 0;
     private int[] prevGray;
-    private boolean autoOn = false;  // 自动识别开关，由悬浮窗按钮控制
+    private volatile boolean autoOn = false;  // 自动识别开关，由悬浮窗按钮控制（工作线程也会读）
     private boolean resumeAutoAfterRegion = false;  // 框选前若开着自动识别，选完后自动恢复
     private String lastAutoQuestion = "";  // 自动识别题干指纹去重
     private TextView btnAutoScan;
@@ -147,6 +147,8 @@ public class OverlayService extends Service {
     private String seqWaitNote = "";       // 题号未推进时的原因（状态栏显示）
     private int retryAllowance = 0;        // 允许对同一屏重读一次（题干质量不合格时）
     private String retryFp = "";           // 已允许重读过的指纹，避免无限重试
+    private int noTextStreak = 0;          // 连续「这一屏没读到题目」次数，第 2 次起停止兜底轮询
+    private static final String FP_NONE = "__notext__";  // 无题屏指纹标记，阻止静止空屏反复调 OCR
     private long ocrStartMs = 0;           // 单次 OCR 耗时起点
     private String lastBankQ = "";         // 最近一次命中的题库原题（答错拉黑用）
     private boolean lastFromBank = false;  // 最近答案是否来自题库
@@ -964,6 +966,13 @@ public class OverlayService extends Service {
                 if (changed) {
                     lastChangeMs = now;
                     dirtyFrame = true;
+                    // 画面真的变了：清掉无题标记，允许新画面重新进入兜底识别
+                    if (noTextStreak > 0 || FP_NONE.equals(lastAutoQuestion)) {
+                        noTextStreak = 0;
+                        if (FP_NONE.equals(lastAutoQuestion)) {
+                            lastAutoQuestion = "";
+                        }
+                    }
                 }
 
                 // 触发条件：画面变化后稳定；或兜底到期（不管有没有变化，都尝试识别一次）
@@ -1321,6 +1330,7 @@ public class OverlayService extends Service {
     private void fail(final String msg) {
         busy = false;
         prefs.setLastError(msg);
+        Diag.log("fail", msg);
         main.post(new Runnable() {
             @Override
             public void run() {
@@ -1329,6 +1339,10 @@ public class OverlayService extends Service {
                 showError(msg);
             }
         });
+        // 自动识别下失败也必须续调：否则按钮还显示「自动：开」，实际已经停摆
+        if (autoOn) {
+            scheduleTick(1200);
+        }
     }
 
     private void handleRecognized(String text, long ocrMs) {
@@ -1341,16 +1355,23 @@ public class OverlayService extends Service {
             }
             Diag.log("ocr", "ms=" + ocrMs + " len=0 notext=1");
             if (autoOn) {
+                noTextStreak++;
                 // 不暂停自动识别，只重置差分基准继续等下一题
                 prevGray = null;
-                lastAutoQuestion = "";
-                setStatus("这一屏没读到题目，继续自动识别中…可点「框选」调整题目区域");
+                // 第 1 次无题允许再试一次（可能是滑动后画面还没稳住）；
+                // 第 2 次起写入无题标记，兜底轮询立刻停止，只等画面真正变化再识别，
+                // 避免静止空屏每 3 秒调一次云端 OCR 烧额度
+                lastAutoQuestion = noTextStreak >= 2 ? FP_NONE : "";
+                setStatus(noTextStreak >= 2
+                        ? "这一屏没读到题目 · 静止等待画面变化（不再重复识别）"
+                        : "这一屏没读到题目，继续自动识别中…可点「框选」调整题目区域");
             } else {
                 setStatus("没识别到题目文字，把题目区域放大后重试");
             }
             scheduleTick(600);
             return;
         }
+        noTextStreak = 0;
         String fp = question.replaceAll("\\s+", "").toLowerCase();
         int found = QuestionNo.of(question);
         pendingFoundNo = found;
@@ -1359,15 +1380,6 @@ public class OverlayService extends Service {
         Diag.log("ocr", "ms=" + ocrMs + " len=" + question.length() + " found=" + found
                 + " expected=" + expectedNo + " fp=" + Integer.toHexString(fp.hashCode()));
 
-        if (seqMode && !autoOn) {
-            // 手动识别也同步题号，避免之后开自动时进度错位
-            if (found > 0) {
-                expectedNo = found + 1;
-                lastFoundNo = found;
-                seqWaitNote = "第 " + found + " 题（手动），等第 " + expectedNo + " 题";
-                updateSeqButton();
-            }
-        }
         if (autoOn) {
             // 指纹去重：同一道题不重复检索；质量门控失败时允许重读一次
             if (fp.equals(lastAutoQuestion)) {
@@ -1493,8 +1505,8 @@ public class OverlayService extends Service {
                         @Override
                         public void run() {
                             setStatus("题库" + why + " " + pct + "% · AI 二次确认中…");
-                            showAnswer(fAns, "⚠ 题库" + why + "，AI确认中…");
-                            appendNote("本地最高 " + pct + "%、次高 " + pct2 + "%，请 AI 判断是否同一题…");
+                            showUnsure("AI 确认中…", "⚠ 题库" + why + " " + pct
+                                    + "%（次高 " + pct2 + "%），AI 正在判断是否同一题，暂未出答案");
                         }
                     });
                     ai.aiCompare(prefs.getBase(), prefs.getKey(), prefs.getModel(), question, fQ,
@@ -1518,9 +1530,9 @@ public class OverlayService extends Service {
                                                 }
                                             } else {
                                                 if (allowAdvance) { commitSeq(false, pendingFoundNo); }
-                                                setStatus("题库" + why + " " + pct + "%（AI 未确认同题，请核对）");
-                                                showAnswer(fAns, "⚠ 与题库答案不匹配（AI未确认同题）");
-                                                appendNote("AI 未确认同题。参考候选：" + buildTop3Candidates(fTop3));
+                                                setStatus("题库" + why + " " + pct + "%（AI 未确认同题，未据此作答）");
+                                                showUnsure("AI 未确认同题", "⚠ 未确认同题，未采用题库答案\n参考候选："
+                                                        + buildTop3Candidates(fTop3));
                                             }
                                             pauseAutoMonitor();
                                             setStatus(autoWaitStatus());
@@ -1536,8 +1548,8 @@ public class OverlayService extends Service {
                                         public void run() {
                                             if (allowAdvance) { commitSeq(false, pendingFoundNo); }
                                             setStatus("题库" + why + " " + pct + "%（AI 确认失败：" + msg + "）");
-                                            showAnswer(fAns, "⚠ 与题库答案不匹配（AI确认失败）");
-                                            appendNote("不是精确命中（" + pct + "%）。参考候选：" + buildTop3Candidates(fTop3));
+                                            showUnsure("AI 确认失败", "⚠ AI 确认失败，未采用题库答案\n参考候选："
+                                                    + buildTop3Candidates(fTop3));
                                             pauseAutoMonitor();
                                             setStatus(autoWaitStatus());
                                         }
@@ -1619,7 +1631,8 @@ public class OverlayService extends Service {
                                 public void run() {
                                     if (allowAdvance) { commitSeq(false, pendingFoundNo); }
                                     setStatus("AI 作答失败：" + msg);
-                                    showAnswer(fAns, "⚠ 与题库答案不匹配（AI作答失败）");
+                                    showUnsure("AI 作答失败", "⚠ AI 作答失败，未采用题库答案\n参考候选："
+                                            + buildTop3Candidates(fTop3));
                                     pauseAutoMonitor();
                                     setStatus(autoWaitStatus());
                                 }
@@ -1635,10 +1648,12 @@ public class OverlayService extends Service {
 
     /** 题号推进：只有确认命中才推进；跨多题、旧题号、未读到一律不推进（v1.38 保守） */
     private void commitSeq(boolean confirmed, int found) {
-        if (!seqMode || !autoOn) {
+        if (!seqMode) {
             return;
         }
         int next = Decision.nextExpected(expectedNo, found, confirmed);
+        Diag.log("commit", "from=" + expectedNo + " found=" + found
+                + " confirmed=" + confirmed + " to=" + next);
         if (confirmed && next != expectedNo) {
             lastFoundNo = found;
             expectedNo = next;
@@ -1658,7 +1673,7 @@ public class OverlayService extends Service {
     }
 
     private static String f3(double v) {
-        return String.format(java.util.Locale.US, "%.3f", v);
+        return String.format(java.util.Locale.US, "%.4f", v);
     }
 
     /** 过滤掉被用户标记为「答错」的题库条目，避免同一题反复给同一个错答案 */
@@ -1858,6 +1873,28 @@ public class OverlayService extends Service {
     /** 兼容旧调用：不传匹配标签 */
     private void showAnswer(String ans) {
         showAnswer(ans, null);
+    }
+
+    /** 未确认/不确定时：不把题库候选当答案大字显示，只给醒目标注 + 候选放小字 */
+    private void showUnsure(String title, String note) {
+        curOptLetters = "";
+        if (optionBar != null) {
+            optionBar.setVisibility(View.GONE);
+        }
+        if (tvAnswer != null) {
+            tvAnswer.setTextSize(13);
+            tvAnswer.setTextColor(0xFFFFB060);
+            tvAnswer.setText("⚠ " + title);
+        }
+        if (tvNote != null) {
+            if (note != null && note.length() > 0) {
+                tvNote.setVisibility(View.VISIBLE);
+                tvNote.setText(note);
+            } else {
+                tvNote.setVisibility(View.GONE);
+                tvNote.setText("");
+            }
+        }
     }
 
     /** 循环切换高亮选项：无 → 全选 → 单字母 → …，便于框选不完整时手动修正 */

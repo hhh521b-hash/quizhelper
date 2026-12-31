@@ -33,7 +33,7 @@
             android:paddingRight="3dp"
             android:paddingTop="2dp"
             android:paddingBottom="2dp"
-            android:text="1.58"
+            android:text="1.59"
             android:textColor="#FF8080"
             android:textSize="10sp" />
 

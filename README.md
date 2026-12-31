@@ -11,13 +11,21 @@
 bash build.sh
 ```
 
-产物：`题库助手-1.58-判定规则+诊断.apk`（debug 签名，仅自用）。
+产物：`题库助手-1.59-停摆修复+打分统一.apk`（debug 签名，仅自用）。
+
+v1.59 修复（对照 v1.58 代码审查）：
+- 自动识别失败后仍续调轮询（`fail()` 末尾 `scheduleTick`），不再「按钮显示自动但已停摆」。
+- 静止无题屏最多重试 1 次后记住 `__notext__`，画面真变才再识别，不再每 3 秒调云端 OCR。
+- 手动识别与自动识别共用 `commitSeq`，未确认命中一律不推进题号。
+- AI 未确认同题/作答失败时不再把题库候选当答案大字显示，改为「⚠ 未确认」+ 候选放小字。
+- `Matcher.findBest` / `findTop3` 共用同一打分方法 `scoreItem`，`qOpts` 提到循环外。
+- `QnoTest` 改为断言式（16 条）并直接编译主源码；`ReplayTool` 增加 `commit` 事件校验；诊断分数日志精度 4 位小数。
 
 构建流程会依次执行：`aapt2 compile/link` → `javac` → **单元测试（失败即中止）** → `d8` → `zipalign` → `apksigner`。
 
 ### 单元测试
 
-随构建自动执行，也可单独跑：
+随构建自动执行（TestMatcher 46 条 + QnoTest 16 条 + DecisionTest 29 条，失败即中止），也可单独跑：
 
 ```bash
 java -cp "_build/test-classes;_build/classes" TestMatcher     # 题库匹配
@@ -94,3 +102,5 @@ build.sh                      一键构建 + 测试 + 签名
 - 自动识别依赖「画面变化 + 稳定 350ms」触发；缓慢滑动/动画页面可能触发偏晚。
 - `catch (Throwable ignored)` 多用于界面降级与诊断日志入盘失败，不影响主流程但会降低排障信息量。
 - 仅适配 Android 8.0+（minSdk 26），MediaProjection 需用户每次授予。
+- 抓帧时 `grabBitmap()` 仍为整帧 ARGB 位图（350ms 一次），低端机可能有 GC 抖动；`Diag` 每条日志仍同步 close 写盘；`panel.getLocationOnScreen` 仍在工作线程调用（仅 try-catch 兜底）。
+- `usesCleartextTraffic=true` 且 API Key 明文存 SharedPreferences：Base URL 用 http 时会把题目截图发往明文端点，敏感环境请改用 https。

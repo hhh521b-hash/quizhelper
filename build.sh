@@ -2,9 +2,9 @@
 # 题库助手 —— 悬浮窗自动框选识别出答案
 # 复用 wordsprout 工作区的工具链，纯英文路径构建
 set -e
-VER=58
+VER=59
 VER_NAME="1.${VER}"
-APK_NAME="题库助手-${VER_NAME}-判定规则+诊断.apk"
+APK_NAME="题库助手-${VER_NAME}-停摆修复+打分统一.apk"
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 WS="C:/Users/Administrator/WorkBuddy/2026-12-14-15-55-35/wordsprout"
 APP="$ROOT/app/src/main"
