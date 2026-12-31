@@ -1,0 +1,96 @@
+# 题库助手（Android 悬浮窗自动识别出答案）
+
+通过系统投屏权限抓取屏幕题目区域 → 云端视觉模型（OpenAI 兼容）抄录文字 → 本地题库匹配 → 悬浮窗显示答案；支持题号顺序识别与自动跟随。
+
+## 快速开始
+
+### 构建 APK（本机工具链）
+
+```bash
+# 在 Windows + Git Bash 下，复用 wordsprout 工作区的 JDK17 与 Android SDK 34
+bash build.sh
+```
+
+产物：`题库助手-1.58-判定规则+诊断.apk`（debug 签名，仅自用）。
+
+构建流程会依次执行：`aapt2 compile/link` → `javac` → **单元测试（失败即中止）** → `d8` → `zipalign` → `apksigner`。
+
+### 单元测试
+
+随构建自动执行，也可单独跑：
+
+```bash
+java -cp "_build/test-classes;_build/classes" TestMatcher     # 题库匹配
+java -cp "_build/test-classes;_build/classes" com.study.quizhelper.QnoTest  # 题号提取
+java -cp "_build/test-classes;_build/classes" DecisionTest    # 判定规则 + 反面用例
+```
+
+### 安装后使用
+
+1. 主界面填 API Key（Base URL/模型可点预设自动填入）→ 保存 → 测试连通 → `模型检测` 选可用模型。
+2. 导入题库（`.xlsx` / `.txt` / `.csv` / `.json`，第一列题目、第二列答案）。
+3. 授予悬浮窗权限与屏幕共享权限 → 打开悬浮窗。
+4. 悬浮窗操作：
+   - `自动：开`：画面变化并稳定后自动识别；同一屏结果出来后会停下来等换题（不再每 3 秒空转）。
+   - `题号:N`：设置起始题号；题号只在「确认命中」时推进，跨多题/读不到不自动跳。
+   - `框选`：划定自动识别区域（记住为默认）。
+   - `识别框内`：立即识别当前屏幕。
+   - `答错`：拉黑当前题库条目并重新检索（AI 推测答案只做记录）。
+   - 长按标题栏：打开/关闭调试条（OCR 耗时、题号读数、匹配分、决策路径）。
+
+## 判定规则（`Decision.java`，纯函数）
+
+| 条件 | 动作 | 是否推进题号 |
+|---|---|---|
+| 最高分 ≥ 阈值，且与次高分差 ≥ 0.06，且题型不冲突 | `direct` 直接采用题库答案 | 是（仅 found==期望 或 期望+1） |
+| 最高分 ≥ 阈值但分差不足（歧义）/ 题型冲突 | `ai_compare` 交 AI 确认同题 | 确认 YES 后才推进 |
+| `gate ≤ 分数 < 阈值`（gate = max(0.34, 阈值-0.20)） | `ai_compare` | 同上 |
+| 分数 < gate，或题库无答案 | `ai_answer` AI 推测 | **否** |
+| 答案为空白 | `reject`（走 AI 作答前置质量检查） | 否 |
+
+题号推进（`Decision.nextExpected`）：仅 `confirmed=true` 且 `found == 期望` 或 `found == 期望+1` 才推进；跨多题、旧题号、未读到一律不推进（v1.38 保守基线）。识别失败时不再回退题号（旧逻辑会把题号往回带）。
+
+## 诊断日志与离线回放
+
+- 运行期诊断日志：`filesDir/diag.txt`，逐行 `时间\t事件\t明细`。事件含 `boot` / `ocr` / `decide` / `ai_compare` / `ai_answer` / `wrong_bank` / `ocr_err` 等。
+- 主界面 `导出诊断日志（供离线回放）`：把 `diag.txt` 分享出来（微信/邮件等）。
+- 电脑端回放（拿真实日志验证规则改动，不用上机）：
+
+```bash
+java -cp "_build/test-classes;_build/classes" ReplayTool diag.txt
+```
+
+输出 `回放记录数 / 不一致 / 跳过` 与当前规则的 action 分布；不一致会打印 `DIFF` 并以退出码 1 结束。
+
+## 项目结构
+
+```
+app/src/main/
+├── AndroidManifest.xml
+├── java/com/study/quizhelper/
+│   ├── OverlayService.java   悬浮窗、自动识别循环、状态机、UI 绑定
+│   ├── MainActivity.java     配置/题库导入/模型检测/诊断导出
+│   ├── Decision.java         判定纯函数（可单测、可回放）
+│   ├── Diag.java             诊断日志（无 Android 依赖）
+│   ├── Matcher.java          归一化、题型识别、LCS 匹配
+│   ├── QuestionBank.java     SQLite 题库 + 内存缓存
+│   ├── QuestionNo.java       题号提取
+│   ├── AiClient.java         OCR / 作答 / 比较 / 标准化 HTTP 调用
+│   ├── ScreenCapture.java    MediaProjection 截屏、区域裁剪、面板涂白
+│   ├── QuestionParser.java / XlsxParser.java / ColumnLayout.java  题库解析
+│   ├── Prefs.java            配置与答错拉黑记录
+│   ├── SelectionOverlay.java 框选层
+│   ├── AnswerFormat.java     答案展示格式化
+│   └── SimpleFileProvider.java 拍照/诊断文件共享
+└── res/layout/overlay_panel.xml, activity_main.xml
+_test/                        单测 + ReplayTool（构建时编译运行）
+build.sh                      一键构建 + 测试 + 签名
+```
+
+## 已知限制 / 未覆盖
+
+- 无本地 OCR（低端机/无 GMS 适配考虑），每次识别仍需一次云端 VLM 调用；网络差时首字延迟较高。
+- 题库匹配为全量内存 LCS，题库上万条时匹配耗时上升（后续可加倒排索引）。
+- 自动识别依赖「画面变化 + 稳定 350ms」触发；缓慢滑动/动画页面可能触发偏晚。
+- `catch (Throwable ignored)` 多用于界面降级与诊断日志入盘失败，不影响主流程但会降低排障信息量。
+- 仅适配 Android 8.0+（minSdk 26），MediaProjection 需用户每次授予。
