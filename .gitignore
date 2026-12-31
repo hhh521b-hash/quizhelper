@@ -5,3 +5,11 @@ __pycache__/
 _tmp_*.txt
 debug.keystore
 
+
+# iOS build artifacts (generated)
+ios/build/
+ios/Payload/
+ios/*.ipa
+ios/*.xcodeproj
+ios/*.xcworkspace
+ios/.xcodegen/

@@ -1,0 +1,50 @@
+name: QuizHelper
+options:
+  bundleIdPrefix: com.study.quizhelper
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  QuizHelper:
+    type: application
+    platform: iOS
+    sources:
+      - path: QuizHelper
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.study.quizhelper.ios
+        PRODUCT_NAME: QuizHelper
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: 题库助手
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: NO
+  QuizHelperTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: QuizHelperTests
+    dependencies:
+      - target: QuizHelper
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.study.quizhelper.ios.tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  QuizHelper:
+    build:
+      targets:
+        QuizHelper: all
+        QuizHelperTests: [test]
+    test:
+      targets:
+        - QuizHelperTests
