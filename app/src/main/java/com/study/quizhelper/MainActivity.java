@@ -618,7 +618,8 @@ public class MainActivity extends Activity {
                     }
                 });
 
-                ai.answer(prefs.getBase(), prefs.getKey(), prefs.getModel(), t, lock, new AiClient.Cb() {
+                ai.answer(prefs.getBase(), prefs.getKey(), prefs.getModel(), t,
+                        lock.isEmpty() ? Matcher.typeOf(t) : lock, new AiClient.Cb() {
                     @Override
                     public void onOk(final String ans) {
                         runOnUiThread(new Runnable() {

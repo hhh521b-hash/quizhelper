@@ -60,7 +60,7 @@ public class AiClient {
                     + "硬性要求："
                     + "①第一行照抄题号和题型标签（如「12.」「【单选题】」「(判断题)」），有就抄、没有不要补，紧接着写题目正文；禁止写任何分析、内心活动、括号说明。"
                     + "②绝对不要输出 <think>、</think>、<answer>、</answer> 这类标签。"
-                    + "③逐行照抄选项字母与内容（如「A、」「B、」）及原文标点，不要合并或省略选项。"
+                    + "③逐行照抄选项字母与内容（如「A、」「B、」）及原文标点，每个选项单独一行，不要合并到题干或互相合并，不要省略选项。"
                     + "④忽略不属于题目的界面文字：悬浮窗、按钮、页眉页脚、考生得分、退出、答题卡、计时器。"
                     + "⑤不要作答、不要解释。图片里没有题目就只输出 NO_TEXT。";
 
@@ -163,13 +163,7 @@ public class AiClient {
     }
 
     private static String hintForOcr(String hintType) {
-        if (Matcher.TYPE_JUDGE.equals(hintType)) {
-            return "\n⑥已确认本题是判断题，只照抄判断句与「对/错」等原文选项，不要凭空补写 A/B/C/D 选项。";
-        }
-        if (Matcher.TYPE_CHOICE.equals(hintType)) {
-            return "\n⑥已确认本题是选择题，完整照抄题干及 A/B/C/D 选项，不要把它当成判断题。";
-        }
-        return "";
+        return PromptRules.ocrHint(hintType);
     }
 
     public void answer(final String base, final String key, final String model, final String question, final Cb cb) {
@@ -187,14 +181,7 @@ public class AiClient {
 
                     JSONObject sys = new JSONObject();
                     sys.put("role", "system");
-                    String rule;
-                    if (Matcher.TYPE_JUDGE.equals(hintType)) {
-                        rule = "判断题只输出「对」或「错」一个字，禁止输出 A/B/C/D 字母。";
-                    } else if (Matcher.TYPE_CHOICE.equals(hintType)) {
-                        rule = "选择题第一行只输出答案字母（如 B），第二行可写选项内容，禁止输出「对」或「错」。";
-                    } else {
-                        rule = "判断题答「对」或「错」；选择题第一行给「字母、选项内容」；填空/简答给要点，三行以内。";
-                    }
+                    String rule = PromptRules.answerRule(hintType);
                     sys.put("content", "你是简洁的答题助手。只输出答案本身，禁止输出思考过程、"
                             + "禁止输出 <think>、<answer> 标签、禁止复述题目：" + rule);
                     msgs.put(sys);

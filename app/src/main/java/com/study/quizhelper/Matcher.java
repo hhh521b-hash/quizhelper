@@ -176,7 +176,7 @@ public class Matcher {
         if (head.contains("填空题") || head.contains("简答题")) {
             return "";
         }
-        // 至少两行选项 = 选择题
+        // 至少两行选项，或同一行内联了 ≥2 个选项 = 选择题
         int opt = 0;
         String[] lines = t.split("\n");
         for (String line : lines) {
@@ -186,7 +186,7 @@ public class Matcher {
                 opt++;
             }
         }
-        if (opt >= 2) {
+        if (opt >= 2 || inlineOptionStart(t) >= 0) {
             return TYPE_CHOICE;
         }
         // 题干里明确的判断指令
@@ -465,9 +465,11 @@ public class Matcher {
                 s *= 0.20;
             }
         }
-        // 多选对多选加分：避免被单选条目抢走
+        // 多选对多选轻微倾斜：避免被单选条目抢走；
+        // 但不能用「×1.15+0.05」把 0.8 的相似多选抬到 0.95，否则真命中 1.0 与它分差 <0.06，
+        // 每题都会掉进 ambiguous → AI 二次确认（v1.61 修复）
         if (TYPE_MULTI.equals(queryType) && TYPE_MULTI.equals(it.type)) {
-            s = Math.min(1.0, s * 1.15 + 0.05);
+            s = s + (1.0 - s) * 0.08;
         }
         // 选项字母覆盖加分：题库答案字母与查询题目出现的选项字母重叠越多，分越高
         String itOpts = optLetters(it.a);
@@ -551,22 +553,90 @@ public class Matcher {
         if (q == null || q.length() == 0) {
             return "";
         }
-        java.util.regex.Pattern p = java.util.regex.Pattern.compile(
-                "(?:^|[\\s，,。；;、）)])[A-Ha-h]\\s*[、.．)）:：]\\s*");
-        java.util.regex.Matcher m = p.matcher(q);
-        int count = 0;
+        return stripInlineOptions(q);
+    }
+
+    /** 选项标记：A、 A. A) （A） 等 */
+    private static final java.util.regex.Pattern INLINE_OPT = java.util.regex.Pattern.compile(
+            "[A-Ha-h]\\s*[、.．)）:：]|[（(]\\s*[A-Ha-h]\\s*[)）]");
+
+    private static boolean inlineBoundary(char c) {
+        return Character.isWhitespace(c) || c == '，' || c == ',' || c == '。' || c == '；'
+                || c == ';' || c == '、' || c == '）' || c == ')' || c == '】' || c == ']'
+                || c == '：' || c == ':';
+    }
+
+    private static char optLetterAt(String s, java.util.regex.Matcher m) {
+        char c = s.charAt(m.start());
+        if (c == '（' || c == '(') {
+            for (int i = m.start(); i < m.end(); i++) {
+                char x = s.charAt(i);
+                if ((x >= 'A' && x <= 'H') || (x >= 'a' && x <= 'h')) {
+                    return Character.toUpperCase(x);
+                }
+            }
+            return '?';
+        }
+        return Character.toUpperCase(c);
+    }
+
+    /**
+     * 同一行内联选项的起点（第一个选项字母的下标），没有则返回 -1。
+     * 判定规则：至少 2 个选项标记；第一个必须紧跟空白/标点（避免「维生素A、D」误判）；
+     * 后续选项需字母严格递增，紧贴上一选项内容时必须是紧接着的下一个字母。
+     * 例：「题干（ ）。 A、甲 B、乙 C、丙 D、丁」→ 'A' 的下标；「维生素A、D的作用」→ -1。
+     */
+    public static int inlineOptionStart(String s) {
+        if (s == null || s.length() < 6) {
+            return -1;
+        }
+        java.util.regex.Matcher m = INLINE_OPT.matcher(s);
         int first = -1;
+        int count = 0;
+        int lastLetter = -1;
         while (m.find()) {
+            char letter = optLetterAt(s, m);
+            if (letter < 'A' || letter > 'H') {
+                continue;
+            }
+            int li = letter - 'A';
+            boolean boundary = m.start() > 0 && inlineBoundary(s.charAt(m.start() - 1));
+            if (first < 0) {
+                // 首个选项标记：必须在行内（不能是行首的选项行），且前面紧跟空白/标点
+                if (!boundary || m.start() < 2) {
+                    continue;
+                }
+            } else {
+                if (li <= lastLetter) {
+                    continue;
+                }
+                if (!boundary && li != lastLetter + 1) {
+                    continue;
+                }
+            }
             if (first < 0) {
                 first = m.start();
             }
+            lastLetter = li;
             count++;
         }
-        if (count < 2 || first <= 0) {
-            return q;
+        return count >= 2 ? first : -1;
+    }
+
+    /**
+     * 剥掉同一行里内联的选项，只留前面的题干。
+     * 例：「题干（ ）。 A、甲 B、乙 C、丙 D、丁」→「题干（ ）。」；不足 2 个标记或题干过短则原样返回。
+     */
+    public static String stripInlineOptions(String line) {
+        if (line == null) {
+            return "";
         }
-        String stem = q.substring(0, first).trim();
-        return stem.length() >= 4 ? stem : q;
+        int idx = inlineOptionStart(line);
+        if (idx < 0) {
+            return line;
+        }
+        String stem = line.substring(0, idx).trim();
+        return stem.length() >= 4 ? stem : line;
     }
 
     /**
@@ -596,6 +666,12 @@ public class Matcher {
             }
             if (t.matches("^[A-Ha-h]\\s*[.、．)）:：].*")
                     || t.matches("^[（(]\\s*[A-Ha-h]\\s*[)）].*")) {
+                break;
+            }
+            // OCR 把选项抄在同一行时，剥掉内联选项并停止（后面都是选项）
+            String stripped = stripInlineOptions(t);
+            if (!stripped.equals(t)) {
+                sb.append(stripped).append('\n');
                 break;
             }
             sb.append(t).append('\n');

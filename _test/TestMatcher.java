@@ -1,5 +1,7 @@
 import com.study.quizhelper.ColumnLayout;
+import com.study.quizhelper.Decision;
 import com.study.quizhelper.Matcher;
+import com.study.quizhelper.PromptRules;
 import com.study.quizhelper.QuestionBank;
 import com.study.quizhelper.QuestionParser;
 import java.util.Arrays;
@@ -200,6 +202,49 @@ public class TestMatcher {
                 "下列说法正确的是（ ）\nA.甲\nB.乙", "下列说法正确的是（ ）\nA.甲\nB.乙",
                 Matcher.TYPE_CHOICE, true);
         eq("锁定单选仍排除多选条目", false, "ABCD".equals(rmLockedChoice.answer));
+
+        // ===== v1.61：OCR 把选项抄在同一行（内联选项）=====
+        String inlineQ = "监管部门监督检查方式可以采用（ ）。 A、暗访调查 B、随机抽查 C、异地交叉检查 D、专项检查";
+        eq("内联选项剥离只剩题干", "监管部门监督检查方式可以采用（ ）。",
+                Matcher.stripInlineOptions(inlineQ));
+        eq("内联选项起点是 A 的位置", inlineQ.indexOf('A'), Matcher.inlineOptionStart(inlineQ));
+        eq("正文维生素A、D不误判为选项", -1, Matcher.inlineOptionStart("维生素A、D属于脂溶性维生素"));
+        eq("内联括号选项剥离", "关于光合作用的说法正确的是（ ）",
+                Matcher.stripInlineOptions("关于光合作用的说法正确的是（ ）（A）产生氧气（B）吸收二氧化碳"));
+        eq("stem 剥掉行内选项", "监管部门监督检查方式可以采用（ ）。", Matcher.stem(inlineQ));
+        eq("题型-行内选项推断为选择题", Matcher.TYPE_CHOICE,
+                Matcher.typeOf("22. 监管部门监督检查方式可以采用（ ）。 A、暗访调查 B、随机抽查 C、异地交叉检查 D、专项检查"));
+
+        // 行内选项 OCR 文本 + 近似干扰项：题干剥干净后应满分直达，不再掉到 0.6x 靠阈值硬过
+        List<QuestionBank.Item> inlineBank = Arrays.asList(
+                new QuestionBank.Item("监管部门监督检查方式可以采用（ ）。", "ABCD",
+                        Matcher.norm("监管部门监督检查方式可以采用（ ）。"), "选择题"),
+                new QuestionBank.Item("监管部门监督检查的方式包括（ ）", "ABC",
+                        Matcher.norm("监管部门监督检查的方式包括（ ）"), "多选题"),
+                new QuestionBank.Item("生产经营单位应当建立什么制度", "A",
+                        Matcher.norm("生产经营单位应当建立什么制度"), "单选题")
+        );
+        String ocrInline = "22.【多选题】监管部门监督检查方式可以采用（ ）。 A、暗访调查 B、随机抽查 C、异地交叉检查 D、专项检查";
+        String ocrStem = Matcher.stem(ocrInline);
+        String ocrType = Matcher.typeOf(ocrInline);
+        Matcher.MatchResult rInline = Matcher.findBest(inlineBank, ocrStem, ocrInline, ocrType, false);
+        eq("行内选项OCR命中多选条目", "ABCD", rInline.answer);
+        eq("行内选项OCR得分接近满分", true, rInline.best >= 0.95);
+        Decision.Result dInline = Decision.decide(rInline.best, rInline.second, 0.50,
+                rInline.answer, Matcher.typeOf("", rInline.answer), ocrType);
+        eq("行内选项OCR直接采用", Decision.DIRECT, dInline.action);
+
+        // ===== v1.61：AI 兜底的多选提示 =====
+        eq("OCR提示-多选要求逐行照抄", true,
+                PromptRules.ocrHint(Matcher.TYPE_MULTI).contains("多选题")
+                        && PromptRules.ocrHint(Matcher.TYPE_MULTI).contains("单独一行"));
+        eq("答题规则-多选要求全部正确字母", true,
+                PromptRules.answerRule(Matcher.TYPE_MULTI).contains("全部正确选项字母")
+                        && PromptRules.answerRule(Matcher.TYPE_MULTI).contains("禁止只输出一个字母"));
+        eq("答题规则-通用规则覆盖多选", true,
+                PromptRules.answerRule("").contains("多选题"));
+        eq("答题规则-判断不混入多选", false,
+                PromptRules.answerRule(Matcher.TYPE_JUDGE).contains("多选"));
 
         System.out.println("\nPASS=" + pass + " FAIL=" + fail);
         if (fail > 0) System.exit(1);

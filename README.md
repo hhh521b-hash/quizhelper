@@ -11,7 +11,13 @@
 bash build.sh
 ```
 
-产物：`题库助手-1.60-多选命中修复.apk`（debug 签名，仅自用）。
+产物：`题库助手-1.61-行内选项与多选兜底.apk`（debug 签名，仅自用）。
+
+v1.61 修复（审查报告剩余两处）：
+- OCR 把选项抄在同一行时也剥干净：新增 `Matcher.inlineOptionStart / stripInlineOptions`（≥2 个选项标记、首个前须为空白/标点、字母递增，避免「维生素A、D」误伤），`Matcher.stem` 与 `OverlayService.stemOf` 逐行调用，不再带着 `A、…B、…` 去比对（此前行内选项题仅 0.66/0.79 靠阈值硬过）。
+- 多选对多选加分改为温和倾斜 `s + (1-s)*0.08`：原来的 `×1.15+0.05` 会把 0.78 的相似多选抬到 0.95，与真命中 1.0 分差 <0.06，每题都掉进 ambiguous 交给 AI 二次确认。
+- `typeOf` 支持行内选项推断为选择题。
+- AI 兜底补多选规则：新增纯函数 `PromptRules`（可单测），`answerRule(TYPE_MULTI)` 要求第一行给全部正确字母（如 ABD）、禁止只给一个；`ocrHint(TYPE_MULTI)` 要求选项逐行照抄；通用规则也覆盖多选。`OverlayService`/`MainActivity` 调用 `ai.answer` 时在未锁定时传入推断题型，而非空串。
 
 v1.60 修复（实机 diag 显示多选题永不命中的两个根因）：
 - 题库条目题型以答案为准：答案是 `ABCD` 这类多字母时，表格里的「选择题/单选题」标签不再覆盖为多选（此前被误判 choice，OCR 推断为多选时按异题型惩罚到 0.2 倍，直接跌出候选）。
@@ -31,7 +37,7 @@ v1.59 修复（对照 v1.58 代码审查）：
 
 ### 单元测试
 
-随构建自动执行（TestMatcher 46 条 + QnoTest 16 条 + DecisionTest 29 条，失败即中止），也可单独跑：
+随构建自动执行（TestMatcher 65 条 + QnoTest 16 条 + DecisionTest 29 条，失败即中止），也可单独跑：
 
 ```bash
 java -cp "_build/test-classes;_build/classes" TestMatcher     # 题库匹配

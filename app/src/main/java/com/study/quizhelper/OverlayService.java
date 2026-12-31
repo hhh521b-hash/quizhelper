@@ -1598,7 +1598,7 @@ public class OverlayService extends Service {
                     }
                 });
 
-                ai.answer(prefs.getBase(), prefs.getKey(), prefs.getModel(), question, lock, new AiClient.Cb() {
+                ai.answer(prefs.getBase(), prefs.getKey(), prefs.getModel(), question, qType, new AiClient.Cb() {
                     @Override
                     public void onOk(final String text2) {
                         if (text2 == null || text2.trim().length() == 0) {
@@ -1819,6 +1819,13 @@ public class OverlayService extends Service {
             if (t.matches("^[A-Ha-h]\\s*[、.．)）:：].*")
                     || t.matches("^\\(?[A-Ha-h]\\)\\s.*")
                     || t.matches("^（[A-Ha-h]）.*")) {
+                break;
+            }
+            // OCR 把选项抄在同一行（「题干（ ）。 A、… B、… C、… D、…」）时剥掉选项，只留题干
+            String stripped = Matcher.stripInlineOptions(t);
+            if (!stripped.equals(t)) {
+                sb.append(stripped).append('\n');
+                used++;
                 break;
             }
             sb.append(t).append('\n');
